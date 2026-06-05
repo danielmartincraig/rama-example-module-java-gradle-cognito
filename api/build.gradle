@@ -1,0 +1,68 @@
+plugins {
+	id 'java'
+	id 'org.springframework.boot' version '4.0.6'
+	id 'io.spring.dependency-management' version '1.1.7'
+}
+
+repositories {
+    // Use Maven Central for resolving dependencies.
+    mavenCentral()
+    maven {
+        url 'https://clojars.org/repo'
+    }
+    maven {
+        url 'https://nexus.redplanetlabs.com/repository/maven-public-releases'
+    }
+}
+
+configurations.all {
+    resolutionStrategy {
+        // Ensure Clojure ecosystem versions stay aligned with what Rama 1.8.0 expects
+        force 'org.clojure:clojure:1.12.4'
+        force 'org.clojure:spec.alpha:0.5.238'
+        force 'org.clojure:core.specs.alpha:0.4.74'
+    }
+}
+
+dependencies {
+	implementation(project(':backend')) {
+		exclude group: 'org.apache.logging.log4j'
+		exclude group: 'com.rpl'
+		exclude group: 'org.clojure'
+	}
+	implementation 'org.springframework.boot:spring-boot-starter-security'
+	implementation 'org.springframework.boot:spring-boot-starter-webflux'
+	implementation 'org.springframework.boot:spring-boot-starter-oauth2-resource-server'
+	implementation 'org.springframework.boot:spring-boot-starter-validation'
+	implementation 'org.springframework.boot:spring-boot-starter-actuator'
+	implementation('com.rpl:rama:1.8.0') {
+		exclude group: 'org.apache.logging.log4j', module: 'log4j-slf4j2-impl'
+	}
+    implementation 'com.rpl:rama-helpers:0.10.0'
+	developmentOnly 'org.springframework.boot:spring-boot-devtools'
+	// spring-boot-starter-test includes JUnit 5, WebTestClient (via WebFlux), and spring-security-test
+	testImplementation 'org.springframework.boot:spring-boot-starter-test'
+	testImplementation 'org.springframework.boot:spring-boot-webtestclient'
+	testImplementation libs.jqwik
+	testImplementation libs.jqwik.spring
+	testImplementation 'com.squareup.okhttp3:mockwebserver:4.12.0'
+	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.named('test') {
+	useJUnitPlatform()
+
+	// Force a new JVM for each test class. Spring WebFlux (Netty) event loop
+	// threads and Rama client threads don't shut down cleanly, preventing the
+	// test JVM from exiting and causing CI to hang indefinitely.
+	forkEvery = 1
+	maxParallelForks = 1
+
+	// Kill forked test JVMs that don't exit within 30 seconds after tests complete.
+	jvmArgs '-Djunit.jupiter.execution.timeout.default=120s'
+
+	// Ensure Netty shuts down eagerly in test contexts
+	systemProperty 'reactor.netty.ioWorkerCount', '2'
+	systemProperty 'spring.lifecycle.timeout-per-shutdown-phase', '5s'
+	systemProperty "io.netty.transport.noNative", "true"
+}

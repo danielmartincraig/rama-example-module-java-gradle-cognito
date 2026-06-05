@@ -1,0 +1,11 @@
+server:
+  shutdown: immediate
+
+app:
+  security:
+    public-paths:
+      - /actuator/health
+      - /v3/api-docs/**
+      - /public/test
+    admin-paths:
+      - /admin/**

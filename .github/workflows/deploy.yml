@@ -1,0 +1,116 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment (staging/production)'
+        required: true
+        type: choice
+        options:
+          - staging
+          - production
+      artifact_version:
+        description: 'Artifact version (commit SHA) for deployment or rollback. Defaults to latest SHA from main.'
+        required: false
+        type: string
+        default: ''
+
+
+env:
+  AWS_REGION: ${{ secrets.AWS_DEFAULT_REGION || 'us-east-1' }}
+  TF_VERSION: '1.5.0'
+
+permissions:
+  id-token: write
+  contents: read
+  
+jobs:
+  deploy:
+    name: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/') && 'production' || 'staging') }}
+    env:
+      SECRET_DEPLOYER_ROLE: ${{ secrets.DEPLOYER_ROLE }}
+      TF_CLOUD_TOKEN: ${{ secrets.TF_CLOUD_TOKEN }}
+      TF_CLOUD_ORGANIZATION: ${{ secrets.TF_CLOUD_ORGANIZATION }}
+      TF_WORKSPACE: ${{ secrets.TF_CLOUD_WORKSPACE }}
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/master' ||
+      startsWith(github.ref, 'refs/tags/v') ||
+      startsWith(github.ref, 'refs/tags/release-')
+    
+    concurrency:
+      group: deploy-${{ github.event_name == 'workflow_dispatch' && github.event.inputs.environment || (startsWith(github.ref, 'refs/tags/') && 'production' || 'staging') }}
+      cancel-in-progress: false
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v3
+      
+      - name: Set up Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+          cli_config_credentials_token: ${{ secrets.TF_CLOUD_TOKEN }}
+          terraform_wrapper: false
+      
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.DEPLOYER_ROLE }}
+          aws-region: ${{ env.AWS_REGION }}
+      
+      - name: Resolve artifact version
+        id: version
+        run: |
+          VERSION="${{ github.event.inputs.artifact_version }}"
+          if [ -z "$VERSION" ]; then
+            VERSION=$(git rev-parse origin/main)
+            echo "No artifact_version provided, using latest SHA from main: $VERSION"
+          else
+            echo "Using provided artifact_version: $VERSION"
+          fi
+          echo "sha=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Determine environment
+        id: env
+        run: |
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            echo "environment=${{ github.event.inputs.environment }}" >> $GITHUB_OUTPUT
+          elif [[ "${{ github.ref }}" == refs/tags/v* ]] || [[ "${{ github.ref }}" == refs/tags/release-* ]]; then
+            echo "environment=production" >> $GITHUB_OUTPUT
+          else
+            echo "environment=staging" >> $GITHUB_OUTPUT
+          fi
+          
+          echo "Deploying to environment: $(cat $GITHUB_OUTPUT | grep environment | cut -d'=' -f2)"
+      
+      - name: Terraform Init
+        working-directory: terraform
+        run: |
+          terraform init
+      
+      - name: Terraform Validate
+        working-directory: terraform
+        run: |
+          terraform validate
+      
+      - name: Terraform Plan
+        working-directory: terraform
+        env:
+          TF_VAR_deploy_bucket: ${{ secrets.DEPLOY_BUCKET }}
+          TF_VAR_git_sha: ${{ steps.version.outputs.sha }}
+        run: |
+          terraform plan -var-file="environments/${{ steps.env.outputs.environment }}.tfvars"
+      
+      - name: Terraform Apply
+        working-directory: terraform
+        env:
+          TF_VAR_deploy_bucket: ${{ secrets.DEPLOY_BUCKET }}
+          TF_VAR_git_sha: ${{ steps.version.outputs.sha }}
+        run: |
+          terraform apply -auto-approve -var-file="environments/${{ steps.env.outputs.environment }}.tfvars"
+      

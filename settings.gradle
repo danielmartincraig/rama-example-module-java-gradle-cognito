@@ -10,4 +10,7 @@ plugins {
     id 'org.gradle.toolchains.foojay-resolver-convention' version '0.10.0'
 }
 
-rootProject.name = 'rama-example-module-java-gradle'
+rootProject.name = 'example'
+
+include 'backend'
+include 'api'

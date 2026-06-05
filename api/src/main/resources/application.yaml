@@ -1,0 +1,31 @@
+spring:
+  application:
+    name: api
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      show-details: never
+
+cognito:
+  region: us-east-1                        # Required. AWS region of the User Pool.
+  user-pool-id: us-east-1_B2VqSVLjQ        # Required. Cognito User Pool ID.
+  allowed-client-ids:                      # Required. 1–10 Cognito App Client IDs.
+    - 6ej070t2ivd8hm2g5ar01bico9
+  group-role-mappings:                     # Optional. Cognito group → application role.
+    admins: ADMIN
+    users: USER
+  jwks-cache:
+    ttl-minutes: 60                        # Optional. Default: 60. Range: 1–1440.
+
+app:
+  security:
+    public-paths:
+      - /actuator/health
+      - /v3/api-docs/**
+    admin-paths:
+      - /admin/**
